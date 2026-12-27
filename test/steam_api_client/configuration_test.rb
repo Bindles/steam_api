@@ -20,6 +20,34 @@ class ConfigurationTest < SteamApiClient::Test
     assert_attributes @config, api_token: "token", timeout: 30, connect_timeout: 2, adapter: :test, retries: 3, max_retry_wait: 10
   end
 
+  def test_accepts_the_retry_bounds
+    @config.retries = 0
+    @config.max_retry_wait = 0
+    assert_attributes @config, retries: 0, max_retry_wait: 0
+
+    @config.retries = SteamApiClient::Configuration::MAX_RETRIES
+    @config.max_retry_wait = 30
+    assert_attributes @config, retries: 10, max_retry_wait: 30
+  end
+
+  def test_rejects_invalid_retries_when_assigned
+    [-1, 11, 1_000_000, 1.5, "2", nil].each do |retries|
+      error = assert_raises(ArgumentError) { @config.retries = retries }
+      assert_equal "retries must be an Integer between 0 and 10, got #{retries.inspect}", error.message
+    end
+
+    assert_equal 0, @config.retries
+  end
+
+  def test_rejects_invalid_max_retry_wait_when_assigned
+    [-1, -0.5, "30", nil].each do |max_retry_wait|
+      error = assert_raises(ArgumentError) { @config.max_retry_wait = max_retry_wait }
+      assert_equal "max_retry_wait must be a number of seconds of 0 or more, got #{max_retry_wait.inspect}", error.message
+    end
+
+    assert_equal 30, @config.max_retry_wait
+  end
+
   def test_returns_the_settings_as_a_hash
     assert_equal({api_token: nil, timeout: 10, connect_timeout: 5, adapter: :net_http, retries: 0, max_retry_wait: 30}, @config.to_h)
   end
@@ -72,6 +100,16 @@ class ClientConfigurationTest < SteamApiClient::Test
     assert_equal [Client.config], yielded
   end
 
+  def test_configure_raises_on_invalid_retry_settings_and_keeps_the_old_ones
+    error = assert_raises(ArgumentError) { Client.configure { |config| config.retries = 11 } }
+    assert_equal "retries must be an Integer between 0 and 10, got 11", error.message
+
+    error = assert_raises(ArgumentError) { Client.configure { |config| config.max_retry_wait = -1 } }
+    assert_equal "max_retry_wait must be a number of seconds of 0 or more, got -1", error.message
+
+    assert_attributes Client.config, retries: 0, max_retry_wait: 30
+  end
+
   def test_reset_config_restores_the_defaults
     Client.configure do |config|
       config.api_token = "token"
@@ -89,6 +127,7 @@ class ClientConfigurationTest < SteamApiClient::Test
     assert_equal :net_http, Client::DEFAULT_ADAPTER
     assert_equal 0, Client::DEFAULT_RETRIES
     assert_equal 30, Client::DEFAULT_MAX_RETRY_WAIT
+    assert_equal 10, Client::MAX_RETRIES
   end
 
   def test_no_longer_depends_on_dry_configurable

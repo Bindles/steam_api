@@ -29,6 +29,11 @@ module SteamApiClient
     DEFAULT_ADAPTER = Configuration::DEFAULT_ADAPTER
     DEFAULT_RETRIES = Configuration::DEFAULT_RETRIES
     DEFAULT_MAX_RETRY_WAIT = Configuration::DEFAULT_MAX_RETRY_WAIT
+    MAX_RETRIES = Configuration::MAX_RETRIES
+    # faraday-retry also waits on RateLimit-Reset; this name, which Steam never sends, disables that
+    DISABLED_RATE_LIMIT_RESET_HEADER = "X-Steam-Api-Disabled"
+    # Most seconds of random jitter added to a backoff wait
+    MAX_JITTER = 0.5
     # Steam's answers that can succeed later: rate limited, bad gateway, unavailable, gateway timeout
     RETRY_STATUSES = [429, 502, 503, 504].freeze
 
@@ -79,17 +84,18 @@ module SteamApiClient
     # @param [Numeric, nil] timeout how long to wait for Steam's answer, in seconds
     # @param [Numeric, nil] connect_timeout how long to wait to connect, in seconds
     # @param [Symbol, nil] adapter the Faraday adapter
-    # @param [Integer, nil] retries how many times to retry a 429, 502, 503 or 504 answer
-    # @param [Numeric, nil] max_retry_wait the longest wait before a retry, in seconds
+    # @param [Integer, nil] retries how many times to retry a 429, 502, 503 or 504 answer, from 0 to MAX_RETRIES
+    # @param [Numeric, nil] max_retry_wait the longest wait before a retry, in seconds (jitter included)
     # @yieldparam [Faraday::Connection] faraday
+    # @raise [ArgumentError] if retries or max_retry_wait are given and invalid
     def initialize(api_token: nil, timeout: nil, connect_timeout: nil, adapter: nil, retries: nil, max_retry_wait: nil,
       &connection_block)
       @api_token = api_token
       @timeout = timeout
       @connect_timeout = connect_timeout
       @adapter = adapter
-      @retries = retries
-      @max_retry_wait = max_retry_wait
+      @retries = retries.nil? ? nil : Configuration.validate_retries!(retries)
+      @max_retry_wait = max_retry_wait.nil? ? nil : Configuration.validate_max_retry_wait!(max_retry_wait)
       @connection_block = connection_block
       @connection_lock = Mutex.new
 
@@ -205,22 +211,23 @@ module SteamApiClient
     end
 
     # faraday-retry's options: retries of RETRY_STATUSES only (not timeouts),
-    # waiting Retry-After or 1s, 2s, 4s..., at most max_retry_wait. A longer
-    # Retry-After isn't waited: the error is raised at once.
+    # waiting Retry-After or 1s, 2s, 4s... plus up to 0.5s of random jitter,
+    # never longer than max_retry_wait. RateLimit-Reset is disabled: only
+    # Steam's Retry-After drives the wait. A Retry-After that doesn't fit
+    # within the cap (max_retry_wait minus the jitter room) isn't waited: the
+    # error is raised at once.
     # @return [Hash, nil] nil when the client doesn't retry
     def retry_options
-      count = retries
-      max_wait = max_retry_wait
-      unless count.is_a?(Integer) && count >= 0
-        raise ArgumentError, "retries must be an Integer of 0 or more, got #{count.inspect}"
-      end
-      unless max_wait.is_a?(Numeric) && max_wait >= 0
-        raise ArgumentError, "max_retry_wait must be a number of seconds of 0 or more, got #{max_wait.inspect}"
-      end
+      count = Configuration.validate_retries!(retries)
+      max_wait = Configuration.validate_max_retry_wait!(max_retry_wait)
       return if count.zero?
 
+      # faraday-retry caps the backoff at max_interval and then adds up to
+      # `randomness` seconds, so leaving that room keeps every wait <= max_wait
+      randomness = [MAX_JITTER, max_wait].min
       {
-        max: count, interval: 1, backoff_factor: 2, max_interval: max_wait,
+        max: count, interval: 1, backoff_factor: 2, interval_randomness: randomness,
+        max_interval: max_wait - randomness, rate_limit_reset_header: DISABLED_RATE_LIMIT_RESET_HEADER,
         retry_statuses: RETRY_STATUSES, exceptions: [::Faraday::RetriableResponse]
       }
     end

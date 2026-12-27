@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Retries ignore `RateLimit-Reset` (only Steam's `Retry-After` drives the wait), add up to 0.5s of random jitter while still never waiting longer than `max_retry_wait`, and reject `retries` outside 0..10 and invalid `max_retry_wait` values as soon as they are set or passed to `Client.new` (#151).
 - `pp` and `pretty_inspect` on a model now shorten long strings and lists the same way `#inspect` does, instead of printing full HTML descriptions and long arrays (#236).
 
 ## [1.13.0] - 2026-12-22

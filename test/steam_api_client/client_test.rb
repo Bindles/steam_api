@@ -98,6 +98,41 @@ class ClientTest < SteamApiClient::Test
     assert_attributes Client.new(retries: 0, max_retry_wait: 1), retries: 0, max_retry_wait: 1
   end
 
+  def test_retry_settings_of_nil_fall_back_to_the_configured_ones
+    Client.configure do |config|
+      config.retries = 2
+      config.max_retry_wait = 5
+    end
+
+    assert_attributes Client.new(retries: nil, max_retry_wait: nil), retries: 2, max_retry_wait: 5
+  end
+
+  def test_accepts_the_retry_bounds
+    assert_attributes Client.new(retries: 0, max_retry_wait: 0), retries: 0, max_retry_wait: 0
+    assert_attributes Client.new(retries: Client::MAX_RETRIES, max_retry_wait: 30), retries: 10, max_retry_wait: 30
+  end
+
+  def test_rejects_invalid_retries_when_constructed
+    [-1, 11, 1_000_000, 1.5, "2", false].each do |retries|
+      error = assert_raises(ArgumentError) { Client.new(retries: retries) }
+      assert_equal "retries must be an Integer between 0 and 10, got #{retries.inspect}", error.message
+    end
+  end
+
+  def test_rejects_invalid_max_retry_wait_when_constructed
+    [-1, -0.5, "30", false].each do |max_retry_wait|
+      error = assert_raises(ArgumentError) { Client.new(max_retry_wait: max_retry_wait) }
+      assert_equal "max_retry_wait must be a number of seconds of 0 or more, got #{max_retry_wait.inspect}", error.message
+    end
+  end
+
+  def test_invalid_retries_raise_when_constructed_even_with_configured_ones
+    Client.configure { |config| config.retries = 1 }
+
+    error = assert_raises(ArgumentError) { Client.new(retries: 11) }
+    assert_equal "retries must be an Integer between 0 and 10, got 11", error.message
+  end
+
   def test_base_endpoint
     assert_equal "https://api.steampowered.com", Client.new.base_endpoint
   end

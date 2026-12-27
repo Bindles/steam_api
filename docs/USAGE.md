@@ -34,8 +34,8 @@ Calling an endpoint that needs a key without one raises `SteamApiClient::Errors:
 | `timeout` | `10` | Seconds to wait for Steam's answer. With `:net_http` this limits each read, so an answer that arrives slowly can take longer in total |
 | `connect_timeout` | `5` | Seconds to open the connection |
 | `adapter` | `:net_http` | [Faraday adapter](https://lostisland.github.io/faraday/#/adapters/index); add its gem to your Gemfile |
-| `retries` | `0` | How many times to retry a `429`, `502`, `503` or `504` answer (see [Retrying](#retrying)) |
-| `max_retry_wait` | `30` | The longest wait before a retry, in seconds |
+| `retries` | `0` | How many times to retry a `429`, `502`, `503` or `504` answer: an Integer from 0 to 10 (see [Retrying](#retrying)) |
+| `max_retry_wait` | `30` | The longest wait before a retry, in seconds, jitter included |
 | `connection { \|faraday\| ... }` | none | Customizes the Faraday connection (middleware, adapter options) |
 
 Every setting can be given globally (`Client.configure`) or per client (`Client.new(timeout: 3)`, or a block for the connection). Per-client values win. `Client.reset_config!` restores the defaults, which is handy in specs.
@@ -575,10 +575,13 @@ client.player_level.retrieve(steamid: 76561197960435530)
 ```
 
 - Retries go through Faraday's retry middleware ([faraday-retry](https://github.com/lostisland/faraday-retry)), added to the client's connection before your own middleware.
-- Before each retry it waits 1s, then 2s, 4s, and so on. When Steam's `Retry-After` header asks for longer, it waits that long instead.
-- No wait is longer than `max_retry_wait` (30s by default). When Steam asks for a longer wait than that, the error is raised at once instead of retrying too early.
+- Before each retry it waits 1s, then 2s, 4s, and so on, plus up to 0.5s of random jitter, so clients that failed together don't all retry at the same moment. When Steam's `Retry-After` header asks for longer than that backoff (jitter included), it waits `Retry-After` instead.
+- Only Steam's `Retry-After` drives the wait: the `RateLimit-Reset` header is ignored.
+- `max_retry_wait` (30s by default) is a hard cap that includes the jitter: no wait is longer than it. The exponential backoff tops out at `max_retry_wait - 0.5` (29.5s by default) to leave room for the jitter, and a `Retry-After` longer than that is not waited: the error is raised at once instead of retrying too early.
+- `retries` is an Integer from 0 to 10. Anything else raises `ArgumentError` as soon as it is set (`config.retries = ...`) or passed to `Client.new(retries: ...)`; an invalid `max_retry_wait` (a number of seconds of 0 or more) raises at the same points.
 - `retries: 2` means up to 3 requests. When they all fail, the last error is raised.
 - Other errors (other 4xx and 5xx statuses, timeouts, connection failures) are never retried.
+- Worst-case latency is `(retries + 1) * timeout + total waits`: every attempt (the first request plus each retry) can take up to `timeout`, and the waits sit between attempts. With `retries: 3` and the defaults (`timeout: 10`, `max_retry_wait: 30`), the backoff waits are at most 1.5s + 2.5s + 4.5s = 8.5s, so a call that keeps failing takes up to 4 × 10s + 8.5s = 48.5s before raising. If Steam sends `Retry-After` each time, each wait can be up to 29.5s instead, for a worst case of 4 × 10s + 3 × 29.5s = 128.5s. With `:net_http`, `timeout` limits each read, so a slow, trickling answer can take longer still.
 - The settings are read when the client sends its first request, which builds its connection. To change them afterwards, create a new client.
 - The waits block the calling thread. In a web request, keep `retries` and `max_retry_wait` low, or retry from a background job.
 
