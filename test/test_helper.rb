@@ -54,16 +54,19 @@ module SteamApiClient
       Faraday::Retry::Middleware.send(:remove_method, :sleep)
     end
 
-    # Records the calls of object.name while the block runs, still calling the original
+    # Records the calls of object.name while the block runs, still calling the original.
+    # The spy is prepended to the object's singleton class, so it also wraps singleton
+    # methods such as JSON.parse and Scalars.method_for without removing them afterwards.
     def spy_on(object, name)
       calls = []
-      object.define_singleton_method(name) do |*args, **kwargs, &block|
-        calls << args
-        super(*args, **kwargs, &block)
+      spy = Module.new do
+        define_method(name) do |*args, **kwargs, &block|
+          calls << args
+          super(*args, **kwargs, &block)
+        end
       end
+      object.singleton_class.prepend(spy)
       yield calls
-    ensure
-      object.singleton_class.send(:remove_method, name)
     end
   end
 end

@@ -64,17 +64,31 @@ module SteamApiClient
     def self.cast(type, value)
       return if value.nil?
 
+      caster(type).call(value)
+    end
+
+    # Builds the converter for a type once, so reading a field doesn't look its converter up again
+    # @param [Class, Symbol, Array] type a field's type, as in {define}
+    # @return [Proc] a callable converting a value, nil when it's nil
+    # @raise [ArgumentError] on an unknown scalar type
+    def self.caster(type)
       case type
-      when Array then cast_list(type.first, value)
-      when Class then cast_model(type, value)
-      else Scalars.public_send(Scalars.method_for(type), value)
+      when Array
+        item = caster(type.first)
+        ->(value) { value.nil? ? nil : cast_list(item, value) }
+      when Class
+        ->(value) { value.nil? ? nil : cast_model(type, value) }
+      else
+        scalar = Scalars.method(Scalars.method_for(type))
+        ->(value) { value.nil? ? nil : scalar.call(value) }
       end
     end
 
-    def self.cast_list(type, value)
+    # @param [Proc] item_caster converts each element, see {caster}
+    def self.cast_list(item_caster, value)
       raise Error, "expected a list, got #{value.class}" unless value.is_a?(Array)
 
-      value.map { |item| cast(type, item) }.freeze
+      value.map { |item| item_caster.call(item) }.freeze
     end
     private_class_method :cast_list
 

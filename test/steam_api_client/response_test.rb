@@ -87,6 +87,56 @@ class ResponseTest < SteamApiClient::Test
     assert_raises(SteamApiClient::Errors::ResponseParseError) { response_for("[]").result }
   end
 
+  def test_result_json_and_to_h_parse_the_body_only_once
+    response = response_for
+
+    spy_on(::JSON, :parse) do |calls|
+      assert_equal 9, response.result
+      assert_equal({response: {player_level: "9"}}, response.json)
+      assert_equal({response: {player_level: "9"}}, response.to_h)
+      assert_equal 1, calls.size
+    end
+  end
+
+  def test_json_and_to_h_return_the_same_parsed_hash
+    response = response_for
+
+    assert_same response.json, response.json
+    assert_same response.json, response.to_h
+  end
+
+  def test_an_already_parsed_body_is_symbolized_only_once
+    response = response_for({"response" => {"player_level" => "9"}})
+
+    spy_on(::JSON, :parse) do |calls|
+      assert_equal({response: {player_level: "9"}}, response.json)
+      assert_same response.json, response.to_h
+      assert_equal 1, calls.size
+    end
+  end
+
+  def test_a_non_object_body_is_parsed_once_even_when_json_raises
+    response = response_for("[1]")
+
+    spy_on(::JSON, :parse) do |calls|
+      assert_equal({}, response.to_h)
+      assert_raises(SteamApiClient::Errors::ResponseParseError) { response.json }
+      assert_equal({}, response.to_h)
+      assert_equal 1, calls.size
+    end
+  end
+
+  def test_a_parse_error_is_not_cached
+    response = response_for("not json")
+
+    spy_on(::JSON, :parse) do |calls|
+      assert_equal({}, response.to_h)
+      assert_raises(SteamApiClient::Errors::ResponseParseError) { response.json }
+      assert_raises(SteamApiClient::Errors::ResponseParseError) { response.json }
+      assert_equal 3, calls.size
+    end
+  end
+
   def test_result_raises_a_response_parse_error_caused_by_the_model_error_without_the_payload
     error = assert_raises(SteamApiClient::Errors::ResponseParseError) do
       response_for('{"response":{"player_level":"secret_payload"}}').result

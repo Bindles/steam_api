@@ -7,6 +7,10 @@ module SteamApiClient
   class Response
     extend Forwardable
 
+    # Marks a body that hasn't been parsed yet, since a parsed body can be nil
+    NOT_PARSED = Object.new.freeze
+    private_constant :NOT_PARSED
+
     # @!method success?
     #   @return [Boolean] whether the status is 2xx
     # @!method body
@@ -24,6 +28,7 @@ module SteamApiClient
       @raw_response = raw_response
       @endpoint = endpoint
       @request = request
+      @parsed_body = NOT_PARSED
     end
 
     # @return [Boolean] whether the status isn't 2xx
@@ -38,6 +43,7 @@ module SteamApiClient
 
     # The body's JSON object, with symbol keys. Always a Hash: it's empty when the body
     # isn't JSON, or is JSON but not an object (e.g. a list). #json raises instead.
+    # The body is parsed once; repeated calls return the same Hash, so don't mutate it.
     # @return [Hash]
     def to_h
       json = parse_body
@@ -46,7 +52,8 @@ module SteamApiClient
       {}
     end
 
-    # Steam's JSON, untouched (keys symbolized)
+    # Steam's JSON, untouched (keys symbolized). The body is parsed once; repeated calls
+    # return the same Hash as #to_h, so don't mutate it.
     # @return [Hash]
     # @raise [SteamApiClient::Errors::ResponseParseError] if the body isn't a JSON object
     def json
@@ -82,12 +89,14 @@ module SteamApiClient
     # json 3 rejects duplicate keys by default; keep json 2's behavior (last one wins)
     # so a response parses the same whichever json version the app uses.
     # Faraday's :json middleware leaves a Hash or Array in the body; accept it
-    # instead of parsing its Ruby inspect string.
+    # instead of parsing its Ruby inspect string. Only a successful parse is cached,
+    # so a bad body raises again on the next call.
     def parse_body
-      body = raw_response.body
-      return symbolize_json(body) if body.is_a?(Hash) || body.is_a?(Array)
+      return @parsed_body unless @parsed_body.equal?(NOT_PARSED)
 
-      ::JSON.parse(body.to_s, symbolize_names: true, allow_duplicate_key: true)
+      body = raw_response.body
+      parsed = (body.is_a?(Hash) || body.is_a?(Array)) ? symbolize_json(body) : ::JSON.parse(body.to_s, symbolize_names: true, allow_duplicate_key: true)
+      @parsed_body = parsed
     end
 
     # The parser's message quotes part of the body, how much depends on the json version,

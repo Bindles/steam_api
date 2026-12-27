@@ -17,6 +17,7 @@ module SteamApiClient
       def initialize(name, type, from: name, optional: false, default: nil)
         @name = name
         @type = Model.frozen_copy(type)
+        @caster = Model.caster(@type)
         @path = Model.frozen_copy(Array(from))
         @optional = optional || !default.nil?
         @default = Model.frozen_copy(default)
@@ -31,7 +32,7 @@ module SteamApiClient
         raise Error, "missing key #{@path.last.inspect}" if value.equal?(MISSING) && !@optional
         return @default if value.equal?(MISSING) || value.nil?
 
-        Model.cast(type, value)
+        @caster.call(value)
       rescue Error => error
         raise Error, "#{name}: #{error.message}"
       end

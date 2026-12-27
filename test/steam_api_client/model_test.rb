@@ -131,6 +131,25 @@ class ModelTest < SteamApiClient::Test
     assert_match(/unknown type :date/, error.message)
   end
 
+  def test_caster_rejects_unknown_types
+    error = assert_raises(ArgumentError) { Model.caster(:date) }
+    assert_equal "unknown type :date", error.message
+  end
+
+  def test_from_json_does_not_look_up_scalar_converters_while_reading
+    json = {
+      steamid: "76561197960435530", personaname: "Robin", stats: {level: "9"}, tags: ["a"],
+      items: [{name: "hat"}], best: {name: "cap", count: "2"}
+    }
+
+    spy_on(SteamApiClient::Model::Scalars, :method_for) do |calls|
+      built = @player.from_json(json)
+      assert_empty calls
+      assert_equal [76561197960435530, "Robin", 9, ["a"], 1, 2],
+        [built.steam_id, built.persona_name, built.level, built.tags, built.items.size, built.best.count]
+    end
+  end
+
   def test_to_h_converts_nested_models_and_lists_into_plain_hashes
     built = @player.from_json({steamid: 1, personaname: "x", items: [{name: "hat"}], best: {name: "cap"}})
 
