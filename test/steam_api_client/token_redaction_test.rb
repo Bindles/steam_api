@@ -166,4 +166,33 @@ class TokenRedactionTest < SteamApiClient::Test
 
     assert_equal assert_raises(JSON::ParserError) { JSON.parse("not json") }.message, error.cause.message
   end
+
+  def test_token_with_reserved_characters_is_percent_encoded_in_the_url
+    token = "a&b=c%d"
+    client = SteamApiClient::Client.new(api_token: token)
+    req = request(client)
+
+    assert_equal "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=a%26b%3Dc%25d&steamids=123", req.send(:url)
+    assert_equal "#<SteamApiClient::Request GET https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=[REDACTED]&steamids=123>", req.inspect
+    refute_includes req.inspect, token
+    refute_includes client.inspect, token
+    assert_includes req.pretty_inspect, "[REDACTED]"
+    assert_includes client.pretty_inspect, "[REDACTED]"
+  end
+
+  def test_errors_redact_the_raw_and_the_url_encoded_token
+    token = "a&b=c%d"
+    encoded = "a%26b%3Dc%25d"
+    client = SteamApiClient::Client.new(api_token: token)
+    url = "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=#{encoded}&steamids=123"
+    stub_request(:get, url).to_return(status: 403, body: "Invalid key #{token} and #{encoded}")
+
+    error = assert_raises(SteamApiClient::Errors::HttpForbidden) { request(client).run }
+
+    [error.message, error.full_message].each do |text|
+      refute_includes text, token
+      refute_includes text, encoded
+      assert_includes text, "[REDACTED]"
+    end
+  end
 end

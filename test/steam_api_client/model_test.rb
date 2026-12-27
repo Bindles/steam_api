@@ -52,6 +52,35 @@ class ModelTest < SteamApiClient::Test
     assert_attributes @player.from_json({steamid: 1, personaname: "x", tags: nil, stats: {}}), level: nil, tags: []
   end
 
+  def test_from_json_applies_false_and_zero_defaults_and_treats_them_as_optional
+    model = Model.define(name: :string, flag: [:boolean, default: false], count: [:integer, default: 0])
+
+    assert_attributes model.from_json({name: "x"}), flag: false, count: 0
+    assert_attributes model.from_json({name: "x", flag: nil, count: nil}), flag: false, count: 0
+  end
+
+  def test_from_json_raises_naming_the_field_when_an_intermediate_key_is_missing
+    model = Model.define(b: [:integer, from: %i[a b]])
+    assert_model_error("b: missing key :b") { model.from_json({}) }
+  end
+
+  def test_from_json_uses_the_default_for_an_optional_field_when_an_intermediate_key_is_missing_or_nil
+    model = Model.define(ob: [:integer, from: %i[a b], optional: true])
+
+    assert_nil model.from_json({}).ob
+    assert_nil model.from_json({a: nil}).ob
+    assert_equal 5, model.from_json({a: {b: 5}}).ob
+  end
+
+  def test_from_json_returns_a_frozen_empty_list_for_an_empty_or_missing_list
+    model = Model.define(ids: [[:integer], default: []])
+
+    assert_equal [], model.from_json({}).ids
+    assert_predicate model.from_json({}).ids, :frozen?
+    assert_equal [], model.from_json({ids: []}).ids
+    assert_predicate model.from_json({ids: []}).ids, :frozen?
+  end
+
   def test_from_json_lets_nil_through_required_fields
     assert_nil @player.from_json({steamid: nil, personaname: "x"}).steam_id
   end

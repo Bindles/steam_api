@@ -317,6 +317,13 @@ class SteamApiEndpointsTest < SteamApiClient::Test
     assert_single client.store_search.retrieve(term: "half life"), id: 70, name: "Half-Life", metascore: 96
   end
 
+  def test_store_search_percent_encodes_a_non_ascii_term
+    stub_steam("#{STORE_API}/storesearch/?term=caf%C3%A9&cc=US&l=en",
+      {total: 1, items: [{type: "app", name: "Caf\u00e9", id: 70, metascore: "96"}]})
+
+    assert_single client.store_search.retrieve(term: "caf\u00e9"), id: 70, name: "Caf\u00e9", metascore: 96
+  end
+
   def test_featured_calls_the_storefront_featured_endpoint_without_the_api_key
     stub_steam("#{STORE_API}/featured/?cc=BR&l=portuguese",
       {featured_win: [{id: 440, name: "Team Fortress 2", final_price: 0}], status: 1})

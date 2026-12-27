@@ -1,14 +1,18 @@
 require "test_helper"
 
 class ResponseTest < SteamApiClient::Test
-  RawResponse = Struct.new(:status, :body, :success) do
+  RawResponse = Struct.new(:status, :body, :success, :headers) do
     def success? = success
+
+    def initialize(status: nil, body: nil, success: nil, headers: nil)
+      super(status, body, success, headers)
+    end
   end
 
   def endpoint = SteamApiClient::Endpoints::ALL[:player_level]
 
-  def response_for(body = '{"response":{"player_level":"9"}}', success: true, request: Object.new)
-    SteamApiClient::Response.new(raw_response: RawResponse.new(status: 200, body: body, success: success), endpoint: endpoint, request: request)
+  def response_for(body = '{"response":{"player_level":"9"}}', success: true, headers: {}, request: Object.new)
+    SteamApiClient::Response.new(raw_response: RawResponse.new(status: 200, body: body, success: success, headers: headers), endpoint: endpoint, request: request)
   end
 
   def test_sets_the_raw_response_endpoint_and_request
@@ -21,12 +25,21 @@ class ResponseTest < SteamApiClient::Test
     assert_same request, response.request
   end
 
+  def test_body_and_headers_delegate_to_the_raw_response
+    headers = {"Content-Type" => "application/json"}
+    raw = RawResponse.new(status: 200, body: "{}", success: true, headers: headers)
+    response = SteamApiClient::Response.new(raw_response: raw, endpoint: endpoint, request: Object.new)
+
+    assert_same headers, response.headers
+    assert_equal "{}", response.body
+  end
+
   def test_fail_is_true_if_the_response_is_not_successful
-    assert_equal true, response_for(success: false).fail?
+    assert response_for(success: false).fail?
   end
 
   def test_fail_is_false_if_the_response_is_successful
-    assert_equal false, response_for(success: true).fail?
+    refute response_for(success: true).fail?
   end
 
   def test_status_code_returns_the_http_status_code
@@ -64,7 +77,9 @@ class ResponseTest < SteamApiClient::Test
   end
 
   def test_json_raises_a_response_parse_error_when_the_body_is_not_a_json_object
-    assert_raises(SteamApiClient::Errors::ResponseParseError) { response_for("[1]").json }
+    error = assert_raises(SteamApiClient::Errors::ResponseParseError) { response_for("[1]").json }
+    assert_kind_of SteamApiClient::Model::Error, error.cause
+    assert_equal "expected a JSON object, got Array", error.cause.message
   end
 
   def test_result_builds_the_endpoints_result
@@ -84,7 +99,9 @@ class ResponseTest < SteamApiClient::Test
   end
 
   def test_result_raises_a_response_parse_error_when_the_json_is_not_an_object
-    assert_raises(SteamApiClient::Errors::ResponseParseError) { response_for("[]").result }
+    error = assert_raises(SteamApiClient::Errors::ResponseParseError) { response_for("[]").result }
+    assert_kind_of SteamApiClient::Model::Error, error.cause
+    assert_equal "expected a JSON object, got Array", error.cause.message
   end
 
   def test_result_raises_a_response_parse_error_caused_by_the_model_error_without_the_payload

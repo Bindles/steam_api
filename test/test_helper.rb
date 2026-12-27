@@ -14,7 +14,6 @@ SimpleCov.start do
 end
 
 require "steam_api_client"
-require "debug"
 
 require "minitest/autorun"
 require "webmock/minitest"
